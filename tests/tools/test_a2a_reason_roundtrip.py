@@ -98,6 +98,22 @@ def test_waiter_surfaces_reason_tag_to_sending_agent(home, monkeypatch):
     assert not (home / "injected-by-label").exists()
 
 
+def test_waiter_reports_cancelled_delivery_as_a_terminal_outcome(home, monkeypatch):
+    from tools.bot_mode_dm_coordination import _outcome
+
+    monkeypatch.setattr(bot_relay, "_target_liveness", lambda *a, **k: True)
+    env = _envelope(home)
+    bot_relay.write_reply(home, env["id"], error="Bot Chat delivery cancelled", reason=bfr.CANCELLED)
+
+    proc = _run_waiter(home, env)
+
+    assert proc.returncode == 1
+    result = _outcome("text", proc.returncode, proc.stdout, proc.stderr)
+    assert result["status"] == "cancelled"
+    assert result["reason"] == bfr.CANCELLED
+    assert "the request was cancelled" in result["outcome"]
+
+
 def test_waiter_healthy_reply_has_no_reason_tag(home, monkeypatch):
     """Success path unchanged: no reason tag noise on good replies."""
     monkeypatch.setattr(bot_relay, "_target_liveness", lambda *a, **k: True)

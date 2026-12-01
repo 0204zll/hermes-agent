@@ -942,6 +942,39 @@ describe('the drain loop wires drain → deliver → reply', () => {
     stopBotRelay()
   })
 
+  it('posts an admitted cancellation to the sender and stops polling the envelope', async () => {
+    let drained = false
+
+    const calls = respondWith(call => {
+      if (call.method === 'bot_relay.outbox.drain' && call.connectionId === 'a' && !drained) {
+        drained = true
+
+        return { envelopes: [envelope] }
+      }
+
+      if (call.method === 'bot_relay.deliver') {
+        return { status: 'cancelled', delivery_id: envelope.id, admission_id: 'admission-1', reply: 'Operation interrupted.' }
+      }
+
+      return {}
+    })
+
+    const { startBotRelay, stopBotRelay } = await loadRelay()
+    startBotRelay()
+    await pushAndSettle()
+    await pushAndSettle()
+
+    expect(calls.filter(call => call.method === 'bot_relay.reply')).toEqual([
+      expect.objectContaining({
+        connectionId: 'a',
+        params: { id: envelope.id, error: 'Bot Chat delivery cancelled', reason: 'cancelled' }
+      })
+    ])
+    expect(calls.filter(call => call.method === 'bot_relay.deliver')).toHaveLength(1)
+    expect(noteBotAttentionMock).not.toHaveBeenCalled()
+    stopBotRelay()
+  })
+
   it('posts a refused receipt back as the sender’s terminal answer, without an admission', async () => {
     // A same-id resend after the FIFO refused the delivery (nothing committed) answers the
     // declared refused result: terminal, so the refusal reaches the sender instead of staying retained.

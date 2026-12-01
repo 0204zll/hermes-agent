@@ -791,7 +791,7 @@ def _persist_reply_when_done(proc_id: str, agent: Any) -> bool:
 def _wait_reply_main(reply_path: str, label: str, budget_seconds: str) -> int:
     """The relay reply waiter (``tools/bot_relay.waiter_command``): block until the sender-side
     reply file exists, print it as the completion notification the sender wakes on, exit 1 on a
-    delivery error or when the budget runs out. Stdlib only: this runs as a background process
+    delivery error, cancellation or when the budget runs out. Stdlib only: this runs as a background process
     from any bot turn, and the sender's completion notification is exactly its stdout."""
     try:
         deadline = time.time() + float(budget_seconds)
@@ -801,10 +801,17 @@ def _wait_reply_main(reply_path: str, label: str, budget_seconds: str) -> int:
         if os.path.exists(reply_path):
             with open(reply_path, encoding="utf-8-sig") as fh:
                 d = json.load(fh)
+            code = str(d.get("reason") or "").strip()
+            if code == "cancelled":
+                # health: allow PLC0415 -- the waiter can run as a script; its entry point sets the package path.
+                from tools.bot_mode_dm_outcome import outcome_line
+
+                result = {"status": code, "reason": code}
+                print(json.dumps({**result, "outcome": outcome_line(label, result)}, ensure_ascii=False))
+                return 1
             if d.get("error"):
                 # Typed reason code rides ahead of the free text so the sender can branch on it
                 # without parsing provider prose. See #93091.
-                code = str(d.get("reason") or "").strip()
                 tag = f" [reason: {code}]" if code else ""
                 print(f"Delivery to {label} failed{tag}: {d['error']}")
                 return 1
