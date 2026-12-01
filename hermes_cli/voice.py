@@ -377,20 +377,45 @@ def start_continuous(
     except Exception as e:
         logger.error("failed to start continuous recording: %s", e)
         _debug(f"start_continuous: rec.start raised {type(e).__name__}: {e}")
-        _deactivate()
+        with _continuous_lock:
+            if rec is _continuous_recorder:
+                _continuous_active = False
         raise
+    with _continuous_lock:
+        detached = rec is not _continuous_recorder
+    if detached:
+        # Voice-off may have detached the recorder while its stream was opening.
+        _safe_call(rec.shutdown, warn="failed to release the microphone: %s")
+        return False
     _safe_call(on_status, "listening")
     return True
 
 
-def stop_continuous(force_transcribe: bool = False) -> None:
-    """Stop the active continuous loop and release the microphone.
+def stop_continuous(force_transcribe: bool = False, *, release_input: bool = False) -> None:
+    """Stop capture. A voice-mode teardown also closes the idle Windows input stream."""
+    _stop_continuous(force_transcribe)
+    if release_input and sys.platform == "win32":
+        _release_idle_continuous_input()
+
+
+def _release_idle_continuous_input() -> None:
+    global _continuous_recorder
+    with _continuous_lock:
+        if _continuous_active:
+            return
+        recorder, _continuous_recorder = _continuous_recorder, None
+    if recorder is not None:
+        _safe_call(recorder.shutdown, warn="failed to release the microphone: %s")
+
+
+def _stop_continuous(force_transcribe: bool) -> None:
+    """Stop the active continuous loop.
 
     Idempotent. With ``force_transcribe`` the recorder stops synchronously, then
     transcription/cleanup runs on a background thread before reporting ``"idle"``; otherwise
     the buffer is discarded.
     """
-    global _continuous_active, _continuous_stopping, _continuous_recorder, _continuous_no_speech_count
+    global _continuous_active, _continuous_stopping, _continuous_no_speech_count
     global _continuous_callbacks
 
     with _continuous_lock:
@@ -412,7 +437,7 @@ def stop_continuous(force_transcribe: bool = False) -> None:
             try:
                 wav_path = rec.stop()
             except Exception as e:
-                logger.warning("failed to stop recorder: %s", e)
+                logger.warning("failed to stop recorder: %s", e, exc_info=True)
                 _safe_call(rec.cancel, warn="failed to cancel recorder: %s")
                 wav_path = None
             threading.Thread(

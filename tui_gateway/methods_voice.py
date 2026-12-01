@@ -87,7 +87,7 @@ def _stop_session_voice_capture(session_id) -> None:
         _voice_capture_gen += 1
     with contextlib.suppress(Exception):
         from hermes_cli.voice import stop_continuous
-        stop_continuous()
+        stop_continuous(release_input=True)
     _resume_voice_wake()
 
 
@@ -763,7 +763,7 @@ def _voice_toggle_mode(rid, params: dict) -> dict:
         # The continuous loop holds the microphone; tear it down with the mode.
         try:
             from hermes_cli.voice import stop_continuous
-            stop_continuous()
+            stop_continuous(release_input=True)
         except ImportError:
             pass
         except Exception as e:
